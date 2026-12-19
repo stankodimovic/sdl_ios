@@ -1,0 +1,46 @@
+workflows:
+  trollstore-ios-example:
+    name: SmartDeviceLink Swift example (unsigned device IPA)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "16.4"
+    scripts:
+      - name: Confirm project and submodule
+        script: |
+          set -euo pipefail
+          git submodule update --init --recursive
+          test -f bson_c_lib/src/bson_array.c
+          xcodebuild -list -project SmartDeviceLink-iOS.xcodeproj
+      - name: Build unsigned iPhone app
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project SmartDeviceLink-iOS.xcodeproj \
+            -scheme SmartDeviceLink-Example-Swift \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build" \
+            IPHONEOS_DEPLOYMENT_TARGET=13.0 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+      - name: Package unsigned TrollStore IPA
+        script: |
+          set -euo pipefail
+          app="$CM_BUILD_DIR/build/Build/Products/Debug-iphoneos/SDL Example Swift.app"
+          test -d "$app"
+          test -f "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist"
+          mkdir -p "$CM_BUILD_DIR/ipa/Payload"
+          ditto "$app" "$CM_BUILD_DIR/ipa/Payload/SDL Example Swift.app"
+          cd "$CM_BUILD_DIR/ipa"
+          ditto -c -k --sequesterRsrc --keepParent Payload SmartDeviceLink-Example-Swift-TrollStore.ipa
+          unzip -t SmartDeviceLink-Example-Swift-TrollStore.ipa
+    artifacts:
+      - ipa/SmartDeviceLink-Example-Swift-TrollStore.ipa
+      - build/Build/Products/Debug-iphoneos/*.dSYM
