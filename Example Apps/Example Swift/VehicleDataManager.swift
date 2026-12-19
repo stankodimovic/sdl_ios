@@ -30,6 +30,49 @@ class VehicleDataManager: NSObject {
 // MARK: - Subscribe Vehicle Data
 
 extension VehicleDataManager {
+    /// The active example connection only sends GetVehicleData and SubscribeVehicleData.
+    /// Both RPCs read data; they do not change vehicle state.
+    func logReadOnlyPermissions() {
+        for rpc in [SDLRPCFunctionName.getVehicleData, SDLRPCFunctionName.subscribeVehicleData] {
+            SDLLog.d("RPC permission \(rpc.rawValue.rawValue): \(sdlManager.permissionManager.isRPCNameAllowed(rpc))")
+        }
+    }
+
+    func startReadOnlyTelemetry() {
+        logReadOnlyPermissions()
+        guard sdlManager.permissionManager.isRPCNameAllowed(.getVehicleData) else {
+            SDLLog.d("GetVehicleData denied by SDL policy; no telemetry requested")
+            return
+        }
+
+        let snapshot = SDLGetVehicleData()
+        snapshot.instantFuelConsumption = true as NSNumber & SDLBool
+        snapshot.rpm = true as NSNumber & SDLBool
+        snapshot.speed = true as NSNumber & SDLBool
+        snapshot.accPedalPosition = true as NSNumber & SDLBool
+        SDLLog.d("Requesting telemetry snapshot: instantFuelConsumption, rpm, speed, accPedalPosition")
+        sdlManager.send(request: snapshot) { (_, response, error) in
+            SDLLog.d("GetVehicleData result: \(String(describing: response?.resultCode)); error: \(String(describing: error))")
+            guard let data = response as? SDLGetVehicleDataResponse else { return }
+            SDLLog.d("Snapshot instantFuelConsumption=\(String(describing: data.instantFuelConsumption)) rpm=\(String(describing: data.rpm)) speed=\(String(describing: data.speed)) accPedalPosition=\(String(describing: data.accPedalPosition))")
+        }
+
+        guard sdlManager.permissionManager.isRPCNameAllowed(.subscribeVehicleData) else {
+            SDLLog.d("SubscribeVehicleData denied by SDL policy; snapshot only")
+            return
+        }
+        let subscription = SDLSubscribeVehicleData()
+        subscription.instantFuelConsumption = true as NSNumber & SDLBool
+        subscription.rpm = true as NSNumber & SDLBool
+        subscription.speed = true as NSNumber & SDLBool
+        subscription.accPedalPosition = true as NSNumber & SDLBool
+        sdlManager.send(request: subscription) { (_, response, error) in
+            SDLLog.d("SubscribeVehicleData result: \(String(describing: response?.resultCode)); error: \(String(describing: error))")
+            guard let result = response as? SDLSubscribeVehicleDataResponse else { return }
+            SDLLog.d("Available telemetry / subscription status: instantFuelConsumption=\(String(describing: result.instantFuelConsumption?.resultCode)) rpm=\(String(describing: result.rpm?.resultCode)) speed=\(String(describing: result.speed?.resultCode)) accPedalPosition=\(String(describing: result.accPedalPosition?.resultCode))")
+        }
+    }
+
     /// Subscribes to odometer data. You must subscribe to a notification with name `SDLDidReceiveVehicleData` to get the new data when the odometer data changes.
     func subscribeToVehicleOdometer() {
         let subscribeToVehicleOdometer = SDLSubscribeVehicleData()
@@ -84,12 +127,8 @@ extension VehicleDataManager {
     ///
     /// - Parameter notification: A SDLOnVehicleData notification
     @objc func vehicleDataNotification(_ notification: SDLRPCNotificationNotification) {
-        guard let handler = refreshUIHandler, let onVehicleData = notification.notification as? SDLOnVehicleData, let odometer = onVehicleData.odometer else {
-            return
-        }
-
-        vehicleOdometerData = "\(VehicleDataOdometerName): \(odometer) km"
-        handler()
+        guard let data = notification.notification as? SDLOnVehicleData else { return }
+        SDLLog.d("Telemetry update instantFuelConsumption=\(String(describing: data.instantFuelConsumption)) rpm=\(String(describing: data.rpm)) speed=\(String(describing: data.speed)) accPedalPosition=\(String(describing: data.accPedalPosition))")
     }
 
     /// Resets the odometer data
