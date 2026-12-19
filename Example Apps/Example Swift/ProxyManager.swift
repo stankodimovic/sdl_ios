@@ -48,6 +48,7 @@ extension ProxyManager {
     ///
     /// - Parameter connectionType: The type of transport layer to use.
     func start(with proxyTransportType: ProxyTransportType) {
+        SDLLog.d("Connection requested using \(proxyTransportType == .iap ? "iAP USB" : "TCP")")
         delegate?.didChangeProxyState(ProxyState.searching)
 
         sdlManager = SDLManager(configuration: (proxyTransportType == .iap) ? ProxyManager.iapConfiguration : ProxyManager.tcpConfiguration, delegate: self)
@@ -57,6 +58,7 @@ extension ProxyManager {
 
     /// Attempts to close the connection between the this app and the car's head unit. The `SDLManagerDelegate`'s `managerDidDisconnect()` is called when connection is actually closed.
     func stopConnection() {
+        SDLLog.d("Connection stop requested")
         guard sdlManager != nil else {
             delegate?.didChangeProxyState(.stopped)
             return
@@ -128,7 +130,7 @@ private extension ProxyManager {
         let exampleLogFileModule = SDLLogFileModule(name: "SDL Swift Example App", files: ["ProxyManager", "AlertManager", "AudioManager", "ButtonManager", "SubscribeButtonManager", "MenuManager", "PerformInteractionManager", "RPCPermissionsManager", "VehicleDataManager", "RemoteControlManager"])
         logConfig.modules.insert(exampleLogFileModule)
         _ = logConfig.targets.insert(SDLLogTargetFile()) // Logs to file
-        logConfig.globalLogLevel = .debug // Filters the logs
+        logConfig.globalLogLevel = .verbose // Include SDK transport and RPC diagnostics
         return logConfig
     }
 
@@ -142,14 +144,9 @@ private extension ProxyManager {
             }
 
             self.delegate?.didChangeProxyState(ProxyState.connected)
-
-            self.buttonManager = ButtonManager(sdlManager: self.sdlManager, updateScreenHandler: self.refreshUIHandler)
-            self.subscribeButtonManager = SubscribeButtonManager(sdlManager: self.sdlManager)
+            SDLLog.d("SDL connection ready; HMI level: \(self.sdlManager.hmiLevel)")
             self.vehicleDataManager = VehicleDataManager(sdlManager: self.sdlManager, refreshUIHandler: self.refreshUIHandler)
-            self.performInteractionManager = PerformInteractionManager(sdlManager: self.sdlManager)
-            self.remoteControlManager = RemoteControlManager(sdlManager: self.sdlManager, enabled: self.isRemoteControlEnabled, homeButtons: self.buttonManager.allScreenSoftButtons())
-
-            RPCPermissionsManager.setupPermissionsCallbacks(with: self.sdlManager)
+            self.vehicleDataManager.logReadOnlyPermissions()
 
             SDLLog.d("SDL file manager storage: \(self.sdlManager.fileManager.bytesAvailable / 1024 / 1024) mb")
         })
@@ -161,6 +158,7 @@ private extension ProxyManager {
 extension ProxyManager: SDLManagerDelegate {
     /// Called when the connection between this app and the module has closed.
     func managerDidDisconnect() {
+        SDLLog.d("SDL disconnected")
         if delegate?.proxyState != .some(.stopped) {
             delegate?.didChangeProxyState(ProxyState.searching)
         }
@@ -174,24 +172,18 @@ extension ProxyManager: SDLManagerDelegate {
     ///   - oldLevel: The old HMI Level
     ///   - newLevel: The new HMI Level
     func hmiLevel(_ oldLevel: SDLHMILevel, didChangeToLevel newLevel: SDLHMILevel) {
+        SDLLog.d("HMI level changed: \(oldLevel) -> \(newLevel)")
         if newLevel != .none && firstHMILevelState == .none {
             // This is our first time in a non-NONE state
             firstHMILevelState = newLevel
 
-            // Subscribe to vehicle data.
-            vehicleDataManager.subscribeToVehicleOdometer()
-
-            // Start Remote Control Connection
-            remoteControlManager.start()
-
-            //Handle initial launch
-            showInitialData()
+            // Only request and subscribe to read-only telemetry.
+            vehicleDataManager.startReadOnlyTelemetry()
         }
 
         switch newLevel {
         case .full:
-            // The SDL app is in the foreground. Always try to show the initial state to guard against some possible weird states. Duplicates will be ignored by Core.
-            subscribeButtonManager.subscribeToPresetButtons()
+            break
         case .limited: break // An active NAV or MEDIA SDL app is in the background
         case .background: break // The SDL app is not in the foreground
         case .none:
